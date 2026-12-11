@@ -1,0 +1,18 @@
+{
+  "name": "tesserix-cms-infra-aws",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "node --experimental-strip-types --test functions/*.test.ts"
+  },
+  "dependencies": {
+    "pg": "8.20.0"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.6",
+    "@types/pg": "8.15.6",
+    "sst": "4.17.2",
+    "typescript": "5.9.3"
+  }
+}

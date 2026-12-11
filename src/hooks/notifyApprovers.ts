@@ -1,3 +1,4 @@
+import { after } from 'next/server'
 import type { CollectionAfterChangeHook, Payload } from 'payload'
 import { canApprove, getApproverEmails } from '../access/roles'
 
@@ -47,6 +48,13 @@ const pending = new Set<Promise<void>>()
 export const detach = (task: Promise<void>) => {
   const tracked = task.finally(() => pending.delete(tracked))
   pending.add(tracked)
+  // On Lambda the environment freezes once the response is sent, so a request keeps it alive
+  // until the task ends (OpenNext waits for `after` work). Outside a request (seed, CLI, tests) it throws.
+  try {
+    after(tracked)
+  } catch {
+    // no request scope: the process stays up on its own
+  }
 }
 
 /** Resolves once every detached approver email has been sent or given up (for tests and shutdown). */

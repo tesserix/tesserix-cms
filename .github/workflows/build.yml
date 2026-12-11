@@ -17,12 +17,6 @@ on:
 
 permissions:
   contents: read
-  packages: write
-  security-events: write
-
-env:
-  REGISTRY: ghcr.io
-  IMAGE_NAME: ${{ github.repository }}
 
 jobs:
   # =============================================================================
@@ -75,14 +69,30 @@ jobs:
       - name: Check migrations match the config
         run: npm run migrate:check
 
-      # Production runs with GCS on, which adds storage fields; the migrations must match that schema too.
-      - name: Check migrations match the config with GCS enabled
+      # Production runs with S3 on, which adds storage fields; the migrations must match that schema too.
+      - name: Check migrations match the config with S3 enabled
         run: npm run migrate:check
         env:
-          GCS_BUCKET: dummy
+          MEDIA_BUCKET: dummy
 
       - name: Run tests (test DB built from src/migrations)
         run: npm test
+
+      # infra/aws: the SST app (deploy-aws.yml) and the database bootstrap Lambda.
+      - name: Install infra dependencies
+        working-directory: infra/aws
+        run: npm ci
+
+      - name: Type check infra
+        working-directory: infra/aws
+        run: npx sst install --stage production && npx tsc --noEmit
+
+      # As an admin like RDS's: CREATEROLE and CREATEDB, not a superuser.
+      - name: Test the database bootstrap
+        working-directory: infra/aws
+        run: |
+          PGPASSWORD=cms psql -h localhost -p 54329 -U cms -d postgres -c "CREATE ROLE rds_sim LOGIN CREATEROLE CREATEDB PASSWORD 'rds_sim'"
+          BOOTSTRAP_TEST_ADMIN_URL='postgres://rds_sim:rds_sim@localhost:54329/postgres?sslmode=disable' npm test
 
       - name: Quality Summary
         if: always()
@@ -95,95 +105,4 @@ jobs:
           echo "| Generated types | ${{ job.status }} |" >> $GITHUB_STEP_SUMMARY
           echo "| Migrations | ${{ job.status }} |" >> $GITHUB_STEP_SUMMARY
           echo "| Vitest | ${{ job.status }} |" >> $GITHUB_STEP_SUMMARY
-
-  # =============================================================================
-  # Build and Push Docker Image
-  # =============================================================================
-  build:
-    name: Build and Push
-    runs-on: ubuntu-latest
-    needs: [quality]
-
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
-
-      - name: Log in to GitHub Container Registry
-        if: github.event_name != 'pull_request'
-        uses: docker/login-action@v3
-        with:
-          registry: ${{ env.REGISTRY }}
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Extract metadata (tags, labels)
-        id: meta
-        uses: docker/metadata-action@v5
-        with:
-          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
-          tags: |
-            type=ref,event=branch
-            # {{branch}} is empty on pull_request runs, which made the tag "-<sha>" and failed the build.
-            type=ref,event=pr
-            type=sha,prefix={{branch}}-,enable=${{ github.event_name != 'pull_request' }}
-            type=raw,value=latest,enable={{is_default_branch}}
-          labels: |
-            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
-            org.opencontainers.image.title=Tesserix CMS
-            org.opencontainers.image.description=Central multi-tenant Payload CMS
-
-      - name: Build and push Docker image
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          file: ./Dockerfile
-          platforms: linux/amd64
-          push: ${{ github.event_name != 'pull_request' }}
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          build-args: |
-            NODE_ENV=production
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-
-      - name: Run Trivy vulnerability scanner
-        if: github.event_name != 'pull_request'
-        uses: aquasecurity/trivy-action@master
-        with:
-          image-ref: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ steps.meta.outputs.version }}
-          format: sarif
-          output: trivy-results.sarif
-          severity: CRITICAL,HIGH
-        continue-on-error: true
-
-      - name: Upload Trivy results to GitHub Security tab
-        if: github.event_name != 'pull_request'
-        uses: github/codeql-action/upload-sarif@v3
-        with:
-          sarif_file: trivy-results.sarif
-        continue-on-error: true
-
-      - name: Build Summary
-        if: always()
-        run: |
-          echo "## Build Summary" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "**Application:** Tesserix CMS" >> $GITHUB_STEP_SUMMARY
-          echo "**Architecture:** AMD64" >> $GITHUB_STEP_SUMMARY
-          echo "**Branch:** ${{ github.ref_name }}" >> $GITHUB_STEP_SUMMARY
-          echo "**Commit:** ${{ github.sha }}" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-
-          if [[ "${{ github.event_name }}" != "pull_request" ]]; then
-            echo "Docker Image: Pushed to ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}" >> $GITHUB_STEP_SUMMARY
-            echo "" >> $GITHUB_STEP_SUMMARY
-            echo "**Tags:**" >> $GITHUB_STEP_SUMMARY
-            echo '```' >> $GITHUB_STEP_SUMMARY
-            echo "${{ steps.meta.outputs.tags }}" >> $GITHUB_STEP_SUMMARY
-            echo '```' >> $GITHUB_STEP_SUMMARY
-          else
-            echo "Docker Image: Built successfully (not pushed)" >> $GITHUB_STEP_SUMMARY
-          fi
+          echo "| Infra | ${{ job.status }} |" >> $GITHUB_STEP_SUMMARY

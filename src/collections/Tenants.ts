@@ -1,16 +1,15 @@
 import type { CollectionConfig, TextFieldSingleValidation } from 'payload'
 import { isSuperAdmin, superAdminOnly } from '../access/roles'
 
-/** https anywhere; plain http only to in-cluster services, where the site is reached without TLS. */
+/** https only: the webhook carries the tenant's secret. */
 const revalidateUrl: TextFieldSingleValidation = (value) => {
   if (!value) return true
   try {
-    const { protocol, hostname } = new URL(value)
-    if (protocol === 'https:' || (protocol === 'http:' && hostname.endsWith('.svc.cluster.local'))) return true
+    if (new URL(value).protocol === 'https:') return true
   } catch {
     // not a URL
   }
-  return 'The revalidate URL must be https:// (http:// only for *.svc.cluster.local hosts).'
+  return 'The revalidate URL must be https://.'
 }
 
 const superAdminRead = { read: ({ req }: { req: { user?: unknown } }) => isSuperAdmin(req.user as never) }

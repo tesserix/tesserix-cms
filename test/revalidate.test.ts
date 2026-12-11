@@ -142,11 +142,12 @@ describe('publish webhook', () => {
 describe('tenant revalidateUrl', () => {
   const setUrl = (revalidateUrl: string) => payload.update({ collection: 'tenants', id: tA, data: { revalidateUrl } })
 
-  test('must be https, or http only for in-cluster service hosts', async () => {
+  test('must be https', async () => {
     await expect(setUrl('https://a.test/api/revalidate')).resolves.toBeTruthy()
-    await expect(setUrl('http://site.yes-hospital.svc.cluster.local:3000/api/revalidate')).resolves.toBeTruthy()
     await expect(setUrl('')).resolves.toBeTruthy()
     await expect(setUrl('http://a.test/api/revalidate')).rejects.toThrow(/revalidate URL/i)
+    // The GKE-era in-cluster exception is gone: from AWS the secret would cross the internet in clear.
+    await expect(setUrl('http://site.yes-hospital.svc.cluster.local:3000/api/revalidate')).rejects.toThrow(/revalidate URL/i)
     await expect(setUrl('http://evil.test/x.svc.cluster.local')).rejects.toThrow(/revalidate URL/i)
     await expect(setUrl('ftp://a.test/x')).rejects.toThrow(/revalidate URL/i)
     await expect(setUrl('not a url')).rejects.toThrow(/revalidate URL/i)
