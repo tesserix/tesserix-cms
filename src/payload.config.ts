@@ -6,6 +6,7 @@ import { s3Storage } from '@payloadcms/storage-s3'
 import { buildConfig, type Field } from 'payload'
 import sharp from 'sharp'
 import { isApprover, isSuperAdmin } from './access/roles'
+import { migrations } from './migrations'
 import { Departments } from './collections/hospital/Departments'
 import { Doctors } from './collections/hospital/Doctors'
 import { Faqs } from './collections/hospital/Faqs'
@@ -51,6 +52,21 @@ function requireEnv(name: string): string {
   const value = process.env[name]
   if (!value) throw new Error(`${name} is not set`)
   return value
+}
+
+/**
+ * DATABASE_URL when set (local, CLI). On AWS (infra/aws) the parts are plain env and DB_PASSWORD
+ * comes from SSM at start (src/instrumentation.ts), so the password is never in the Lambda's env.
+ */
+export function databaseUrl(env: Record<string, string | undefined> = process.env): string {
+  if (env.DATABASE_URL) return env.DATABASE_URL
+  if (!env.DB_HOST) throw new Error('DATABASE_URL (or DB_HOST, DB_NAME, DB_USER, DB_PASSWORD) is not set')
+  const need = (name: string) => env[name] || (() => { throw new Error(`${name} is not set`) })()
+  const url = new URL(`postgres://${env.DB_HOST}:${env.DB_PORT || '5432'}/${encodeURIComponent(need('DB_NAME'))}`)
+  url.username = encodeURIComponent(need('DB_USER'))
+  url.password = encodeURIComponent(need('DB_PASSWORD'))
+  url.searchParams.set('sslmode', env.DB_SSLMODE || 'require')
+  return url.toString()
 }
 
 /** Object key `<tenant-slug>/<filename>` (the doc's `prefix`) under MEDIA_PUBLIC_URL, as the S3 plugin writes it. */
@@ -101,11 +117,13 @@ export default buildConfig({
   db: postgresAdapter({
     pool: {
       get connectionString() {
-        return requireEnv(isTest ? 'DATABASE_URL_TEST' : 'DATABASE_URL')
+        return isTest ? requireEnv('DATABASE_URL_TEST') : databaseUrl()
       },
     },
-    // Dev only: production and tests apply src/migrations (`npm run migrate`; test/globalSetup.ts).
+    // Dev only: tests apply src/migrations (test/globalSetup.ts); locally `npm run migrate` does.
     push: process.env.NODE_ENV === 'development',
+    // Production applies any pending migration when Payload starts (each Lambda cold start).
+    prodMigrations: migrations,
   }),
   plugins: [
     // Only with a bucket: tests and local dev keep files on disk. No credentials or region here:
