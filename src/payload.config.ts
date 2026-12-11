@@ -2,7 +2,7 @@ import { postgresAdapter } from '@payloadcms/db-postgres'
 import { resendAdapter } from '@payloadcms/email-resend'
 import { multiTenantPlugin } from '@payloadcms/plugin-multi-tenant'
 import { lexicalEditor } from '@payloadcms/richtext-lexical'
-import { gcsStorage } from '@payloadcms/storage-gcs'
+import { s3Storage } from '@payloadcms/storage-s3'
 import { buildConfig, type Field } from 'payload'
 import sharp from 'sharp'
 import { isApprover, isSuperAdmin } from './access/roles'
@@ -51,6 +51,12 @@ function requireEnv(name: string): string {
   const value = process.env[name]
   if (!value) throw new Error(`${name} is not set`)
   return value
+}
+
+/** Object key `<tenant-slug>/<filename>` (the doc's `prefix`) under MEDIA_PUBLIC_URL, as the S3 plugin writes it. */
+export function mediaUrl(filename: string, prefix?: string): string {
+  const base = requireEnv('MEDIA_PUBLIC_URL').replace(/\/$/, '')
+  return [base, ...(prefix ? prefix.split('/').map(encodeURIComponent) : []), encodeURIComponent(filename)].join('/')
 }
 
 export default buildConfig({
@@ -102,14 +108,19 @@ export default buildConfig({
     push: process.env.NODE_ENV === 'development',
   }),
   plugins: [
-    // Only with a bucket: tests and local dev keep files on disk. No credentials here: the Google
-    // client uses Application Default Credentials (Workload Identity in the cluster).
-    gcsStorage({
-      enabled: Boolean(process.env.GCS_BUCKET),
-      bucket: process.env.GCS_BUCKET ?? '',
-      options: {},
-      // Serve from the bucket's public URL; bucket-level public read (uniform access) makes that work.
-      collections: { media: { disablePayloadAccessControl: true } },
+    // Only with a bucket: tests and local dev keep files on disk. No credentials or region here:
+    // the S3 client takes the Lambda role's and AWS_REGION.
+    s3Storage({
+      enabled: Boolean(process.env.MEDIA_BUCKET),
+      bucket: process.env.MEDIA_BUCKET ?? '',
+      config: {},
+      collections: {
+        media: {
+          // Files are served by the media CDN (the private bucket behind CloudFront), not through Payload.
+          disablePayloadAccessControl: true,
+          generateFileURL: ({ filename, prefix }) => mediaUrl(filename, prefix),
+        },
+      },
     }),
     multiTenantPlugin({
       // Every content collection must be listed here, or it is not tenant-scoped.

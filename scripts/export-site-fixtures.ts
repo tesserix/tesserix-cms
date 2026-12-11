@@ -3,8 +3,8 @@
 // with media/ moved aside first (else Payload suffixes the photo filenames that are already on disk):
 //   NODE_ENV=test npx payload migrate:fresh --force-accept-warning
 //   NODE_ENV=test npm run seed:yes-hospital
-//   NODE_ENV=test GCS_BUCKET=tesserix-cms-media-prod-in npx payload run scripts/export-site-fixtures.ts <out dir>
-// GCS_BUCKET only shapes the photo URLs as production serves them (find needs no network).
+//   NODE_ENV=test MEDIA_BUCKET=x MEDIA_PUBLIC_URL=https://media.cms.tesserix.app npx payload run scripts/export-site-fixtures.ts <out dir>
+// MEDIA_BUCKET and MEDIA_PUBLIC_URL only shape the photo URLs as production serves them (find needs no network).
 import { mkdir, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { handleEndpoints } from 'payload'
