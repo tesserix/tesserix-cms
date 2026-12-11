@@ -1,0 +1,56 @@
+name: Deploy (AWS)
+
+# Deploys infra/aws (SST app tesserix-cms, production only) after "Tesserix CMS - CI Build"
+# succeeds for a push to main, or by hand (for a commit that CI's path filter skipped).
+# Credentials come from GitHub OIDC: arn:aws:iam::916521377677:role/github-deploy, which trusts
+# this repo's `production` environment (that environment has a required reviewer).
+# Skipped while vars.AWS_DEPLOY_ROLE_ARN is empty, so main stays green before setup.
+# `sst deploy` runs the database bootstrap before the server takes new code (sst.config.ts,
+# DbBootstrapRun); Payload applies pending migrations when the new server starts.
+
+on:
+  workflow_run:
+    workflows: ["Tesserix CMS - CI Build"]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-aws
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  deploy:
+    name: sst deploy --stage production
+    if: ${{ vars.AWS_DEPLOY_ROLE_ARN != '' && (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')) }}
+    runs-on: ubuntu-24.04-arm # the server function is arm64; build it natively
+    environment: production
+    timeout-minutes: 45
+    env:
+      # Writes the certificate validation records and the CNAMEs in the tesserix.app zone.
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+    steps:
+      - name: Check inputs
+        run: test -n "$CLOUDFLARE_API_TOKEN" || { echo "::error::CLOUDFLARE_API_TOKEN is not set on the production environment"; exit 1; }
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ap-south-1
+      - run: npm ci
+      - name: Install infra dependencies
+        working-directory: infra/aws
+        run: npm ci
+      - name: Deploy
+        working-directory: infra/aws
+        run: npx sst deploy --stage production
