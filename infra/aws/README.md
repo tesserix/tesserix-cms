@@ -20,7 +20,7 @@ Secrets reach the Lambdas through `SSM_ENV` and the Parameters and Secrets exten
 2. **GitHub.** Set these on the repository:
    - the `production` environment, with a required reviewer and deployments limited to `main`. Create it first: GitHub creates a missing environment on first use with no protection.
    - variable `AWS_DEPLOY_ROLE_ARN` = `arn:aws:iam::916521377677:role/github-deploy`. Until it is set, the deploy job is skipped.
-   - secret `CLOUDFLARE_API_TOKEN`: DNS edit on the `tesserix.app` zone.
+   - secret `CLOUDFLARE_API_TOKEN`: DNS edit and Zone read on the `tesserix.app` zone. The workflow names the account in `CLOUDFLARE_DEFAULT_ACCOUNT_ID`, since a zone-scoped token cannot read it.
 3. **Cloudflare.** Delete the GKE-era record for `cms.tesserix.app`, and `media.cms.tesserix.app` if there is one. sst@4.17.2's Cloudflare DNS adapter has no `override`, so creating the CNAME fails while either record exists. Expect a short outage between the delete and the deploy (the host already answers 530).
 4. **SSM parameters.** Create these as SecureStrings in ap-south-1, under `/tesserix-cms/production/`. Pipe each value through stdin so it stays out of shell history:
 
